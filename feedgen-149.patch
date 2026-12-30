@@ -1,0 +1,178 @@
+diff --git a/feedgen/feed.py b/feedgen/feed.py
+index 0450304..ae2e959 100644
+--- a/feedgen/feed.py
++++ b/feedgen/feed.py
+@@ -108,6 +108,23 @@ class FeedGenerator(object):
+                       ([] if self.__atom_updated else ['updated'])
+             missing = ', '.join(missing)
+             raise ValueError('Required fields not set (%s)' % missing)
++
++        feed_has_author = any(a.get('name') for a in self.__atom_author or [])
++        if not feed_has_author:
++            if not self.__feed_entries or any(
++                    not any(a.get('name') for a in entry.author() or [])
++                    for entry in self.__feed_entries):
++                raise ValueError('Atom feed must contain an author when any '
++                                 'entry does not')
++
++        entry_ids = set()
++        for entry in self.__feed_entries:
++            entry_id = entry.id()
++            if entry_id and entry_id in entry_ids:
++                raise ValueError('Duplicate Atom entry id: %s' % entry_id)
++            if entry_id:
++                entry_ids.add(entry_id)
++
+         id = xml_elem('id', feed)
+         id.text = self.__atom_id
+         title = xml_elem('title', feed)
+diff --git a/tests/test_entry.py b/tests/test_entry.py
+index adfd8b5..bb362e7 100644
+--- a/tests/test_entry.py
++++ b/tests/test_entry.py
+@@ -20,6 +20,7 @@ class TestSequenceFunctions(unittest.TestCase):
+ 
+         fg.id(self.feedId)
+         fg.title(self.title)
++        fg.author(name='Feed Author')
+         fg.link(href='http://lkiesow.de', rel='alternate')[0]
+         fg.description('...')
+ 
+@@ -30,12 +31,12 @@ class TestSequenceFunctions(unittest.TestCase):
+ 
+         # Use also the different name add_item
+         fe = fg.add_item()
+-        fe.id('http://lernfunk.de/media/654321/1')
++        fe.id('http://lernfunk.de/media/654321/2')
+         fe.title('The Second Episode')
+         fe.content(u'…')
+ 
+         fe = fg.add_entry()
+-        fe.id('http://lernfunk.de/media/654321/1')
++        fe.id('http://lernfunk.de/media/654321/3')
+         fe.title('The Third Episode')
+         fe.content(u'…')
+ 
+@@ -158,6 +159,7 @@ class TestSequenceFunctions(unittest.TestCase):
+         fg = FeedGenerator()
+         fg.title('some title')
+         fg.id('http://lernfunk.de/media/654322/1')
++        fg.author(name='Feed Author')
+         fe = fg.add_entry()
+         fe.id('http://lernfunk.de/media/654322/1')
+         fe.title('some title')
+@@ -170,6 +172,7 @@ class TestSequenceFunctions(unittest.TestCase):
+         fg = FeedGenerator()
+         fg.title('some title')
+         fg.id('http://lernfunk.de/media/654322/1')
++        fg.author(name='Feed Author')
+         fe = fg.add_entry()
+         fe.id('http://lernfunk.de/media/654322/1')
+         fe.title('some title')
+diff --git a/tests/test_extensions/test_dc.py b/tests/test_extensions/test_dc.py
+index af7dd94..54bb41a 100644
+--- a/tests/test_extensions/test_dc.py
++++ b/tests/test_extensions/test_dc.py
+@@ -9,6 +9,7 @@ class TestExtensionDc(unittest.TestCase):
+         self.fg = FeedGenerator()
+         self.fg.load_extension('dc')
+         self.fg.title('title')
++        self.fg.author(name='Feed Author')
+         self.fg.link(href='http://example.com', rel='self')
+         self.fg.description('description')
+ 
+diff --git a/tests/test_extensions/test_media.py b/tests/test_extensions/test_media.py
+index 1f5a349..460e602 100644
+--- a/tests/test_extensions/test_media.py
++++ b/tests/test_extensions/test_media.py
+@@ -12,6 +12,7 @@ class TestExtensionMedia(unittest.TestCase):
+         self.fg.load_extension('media')
+         self.fg.id('id')
+         self.fg.title('title')
++        self.fg.author(name='Feed Author')
+         self.fg.link(href='http://example.com', rel='self')
+         self.fg.description('description')
+ 
+diff --git a/tests/test_extensions/test_podcast.py b/tests/test_extensions/test_podcast.py
+index 84c8c96..a905802 100644
+--- a/tests/test_extensions/test_podcast.py
++++ b/tests/test_extensions/test_podcast.py
+@@ -11,6 +11,7 @@ class TestExtensionPodcast(unittest.TestCase):
+         self.fg = FeedGenerator()
+         self.fg.load_extension('podcast')
+         self.fg.title('title')
++        self.fg.author(name='Feed Author')
+         self.fg.link(href='http://example.com', rel='self')
+         self.fg.description('description')
+ 
+diff --git a/tests/test_extensions/test_torrent.py b/tests/test_extensions/test_torrent.py
+index 230ec1a..2cbf004 100644
+--- a/tests/test_extensions/test_torrent.py
++++ b/tests/test_extensions/test_torrent.py
+@@ -11,6 +11,7 @@ class TestExtensionTorrent(unittest.TestCase):
+         self.fg = FeedGenerator()
+         self.fg.load_extension('torrent')
+         self.fg.title('title')
++        self.fg.author(name='Feed Author')
+         self.fg.link(href='http://example.com', rel='self')
+         self.fg.description('description')
+ 
+diff --git a/tests/test_feed.py b/tests/test_feed.py
+index d09014d..5665028 100644
+--- a/tests/test_feed.py
++++ b/tests/test_feed.py
+@@ -224,6 +224,54 @@ class TestSequenceFunctions(unittest.TestCase):
+                 rss_links[0].text,
+                 '%s/%s' % (self.linkHref, 'working-copy-of'.replace('-', '_')))
+ 
++    def test_atom_requires_author_when_feed_has_no_entries(self):
++        fg = FeedGenerator()
++        fg.id('https://example.com/feed')
++        fg.title('Feed')
++
++        with self.assertRaisesRegex(ValueError, 'must contain an author'):
++            fg.atom_str()
++
++    def test_atom_allows_entry_authors_without_feed_author(self):
++        fg = FeedGenerator()
++        fg.id('https://example.com/feed')
++        fg.title('Feed')
++        entry = fg.add_entry()
++        entry.id('https://example.com/entry')
++        entry.title('Entry')
++        entry.content('Content')
++        entry.author(name='Entry Author')
++
++        self.assertTrue(fg.atom_str())
++
++    def test_atom_requires_author_for_every_entry_without_feed_author(self):
++        fg = FeedGenerator()
++        fg.id('https://example.com/feed')
++        fg.title('Feed')
++        for entry_id in ('https://example.com/1', 'https://example.com/2'):
++            entry = fg.add_entry()
++            entry.id(entry_id)
++            entry.title('Entry')
++            entry.content('Content')
++        fg.entry()[0].author(name='Entry Author')
++
++        with self.assertRaisesRegex(ValueError, 'must contain an author'):
++            fg.atom_str()
++
++    def test_atom_rejects_duplicate_entry_ids(self):
++        fg = FeedGenerator()
++        fg.id('https://example.com/feed')
++        fg.title('Feed')
++        fg.author(name='Feed Author')
++        for _ in range(2):
++            entry = fg.add_entry()
++            entry.id('https://example.com/entry')
++            entry.title('Entry')
++            entry.content('Content')
++
++        with self.assertRaisesRegex(ValueError, 'Duplicate Atom entry id'):
++            fg.atom_str()
++
+     def checkAtomString(self, atomString):
+ 
+         feed = etree.fromstring(atomString)
